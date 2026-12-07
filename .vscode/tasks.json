@@ -1,0 +1,7 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    { "label": "Тесты (своя)", "type": "shell", "command": "python -m pytest -v" },
+    { "label": "Показать слои проекта (своя)", "type": "shell", "command": "python -m app.main layers" }
+  ]
+}
