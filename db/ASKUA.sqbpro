@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?><sqlb_project><db path="ASKUA.db" readonly="0" foreign_keys="1" case_sensitive_like="0" temp_store="0" wal_autocheckpoint="1000" synchronous="2"/><attached/><window><main_tabs open="structure browser pragmas query" current="0"/></window><tab_structure><column_width id="0" width="300"/><column_width id="1" width="0"/><column_width id="2" width="100"/><column_width id="3" width="2574"/><column_width id="4" width="0"/><expanded_item id="0" parent="1"/><expanded_item id="1" parent="1"/><expanded_item id="2" parent="1"/><expanded_item id="3" parent="1"/></tab_structure><tab_browse><table title="meter" custom_title="0" dock_id="1" table="4,5:mainmeter"/><dock_state state="000000ff00000000fd00000001000000020000040f00000216fc0100000001fb000000160064006f0063006b00420072006f007700730065003101000000000000040f0000012800ffffff000002680000000000000004000000040000000800000008fc00000000"/><default_encoding codec=""/><browse_table_settings/></tab_browse><tab_sql><sql name="SQL 1*">-- 1. Группировка: статистика принятых показаний по приборам
+SELECT meter_id,
+       COUNT(*)                 AS записей,
+       ROUND(AVG(power_kw), 2)  AS средняя_мощность_кВт,
+       MAX(value_kwh)           AS макс_показание_кВт_ч
+FROM reading
+GROUP BY meter_id
+ORDER BY meter_id;
+
+-- 2. Соединение: последние 10 принятых показаний с названием прибора
+SELECT m.name, r.ts, r.value_kwh, r.power_kw
+FROM reading r
+JOIN meter m ON m.meter_id = r.meter_id
+ORDER BY r.ts DESC
+LIMIT 10;
+
+-- 3. Фильтр по времени: показания за период
+SELECT meter_id, ts, value_kwh
+FROM reading
+WHERE ts BETWEEN '2026-11-30T22:00:00' AND '2026-11-30T23:00:00'
+ORDER BY meter_id, ts;
+
+-- 4. Отклонённые записи с причиной (последние сутки)
+SELECT meter_id, ts, reason, created_at
+FROM rejected
+WHERE created_at &gt;= datetime('now', '-1 day')
+ORDER BY id DESC;</sql><current_tab id="0"/></tab_sql></sqlb_project>
