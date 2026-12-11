@@ -1,0 +1,15 @@
+.env
+.git
+.github
+.venv
+.vscode
+__pycache__
+.pytest_cache
+db
+exchange
+1c
+docs
+scripts
+*.md
+*.sqbpro
+*.db-journal
