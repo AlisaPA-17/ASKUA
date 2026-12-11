@@ -1,7 +1,70 @@
 {
   "version": "2.0.0",
   "tasks": [
-    { "label": "Тесты (своя)", "type": "shell", "command": "python -m pytest -v" },
-    { "label": "Показать слои проекта (своя)", "type": "shell", "command": "python -m app.main layers" }
+    {
+      "label": "Тесты (своя)",
+      "type": "shell",
+      "command": "python -m pytest -v"
+    },
+    {
+      "label": "Показать слои проекта (своя)",
+      "type": "shell",
+      "command": "python -m app.main layers"
+    },
+    {
+      "label": "Состояние базы (своя)",
+      "type": "shell",
+      "command": "python -m app.main status"
+    },
+    {
+      "label": "Принять показания (своя)",
+      "type": "shell",
+      "command": "python -m app.main ingest"
+    },
+    {
+      "label": "Сводный отчёт (своя)",
+      "type": "shell",
+      "command": "python -m app.main report"
+    },
+    {
+      "label": "Загрузить справочник из 1С (своя)",
+      "type": "shell",
+      "command": "python -m app.main import1c"
+    },
+    {
+      "label": "Выгрузить сводку для 1С (своя)",
+      "type": "shell",
+      "command": "python -m app.main export1c"
+    },
+    {
+      "label": "Обмен с 1С одной командой (своя)",
+      "type": "shell",
+      "command": "python -m app.main sync1c"
+    },
+    {
+      "label": "Следить за 1С, автообновление базы (своя)",
+      "type": "shell",
+      "command": "python -m app.main watch1c"
+    },
+    {
+      "label": "Docker: запустить в фоне",
+      "type": "shell",
+      "command": "docker compose up -d --build"
+    },
+    {
+      "label": "Docker: логи",
+      "type": "shell",
+      "command": "docker compose logs -f"
+    },
+    {
+      "label": "Docker: остановить",
+      "type": "shell",
+      "command": "docker compose down"
+    },
+    {
+      "label": "Docker: тесты",
+      "type": "shell",
+      "command": "docker compose run --rm worker pytest -v"
+    }
   ]
 }
