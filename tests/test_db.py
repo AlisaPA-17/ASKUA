@@ -6,7 +6,8 @@ from datetime import datetime
 from openpyxl import Workbook, load_workbook
 
 from app.db import connect, db_path
-from app.main import ExchangeError, InboxWatcher, Watcher1C, export_full, export_summary, import_meters, ingest_file, sync_1c
+from app.main import (ExchangeError, InboxWatcher, Watcher1C, export_full, export_summary,
+                      import_meters, ingest_file, sync_1c)
 from app.validate import calc_checksum
 
 
@@ -464,3 +465,12 @@ def test_trace_command_prints_log(tmp_path, capsys, monkeypatch):
     assert main(["trace", "--file", str(tmp_path / "r.xlsx")]) == 0
     out = capsys.readouterr().out
     assert "r.xlsx:2" in out and "accepted" in out
+
+
+def test_duplicate_record_is_rejected(tmp_path):
+    conn = make_conn(tmp_path)
+    t1 = datetime(2026, 12, 1, 8, 0)
+    make_xlsx(tmp_path / "r.xlsx", [good("M001", t1), good("M001", t1)])
+    assert ingest_file(conn, tmp_path / "r.xlsx") == (1, 1)
+    assert conn.execute("SELECT COUNT(*) FROM reading").fetchone()[0] == 1
+    assert conn.execute("SELECT reason FROM rejected").fetchone()[0].startswith("time")
