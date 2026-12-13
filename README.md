@@ -13,8 +13,9 @@
 | Проверка | `app/validate.py` |
 | Расчёт | представление `v_meter_summary` и запрос `REASONS_SQL` |
 | Хранение | `db/ASKUA.db` |
+| Журнал | таблица `trace`, команда `trace` (откуда пришла запись, какие проверки прошла, итог) |
 | Отчёт | `report`, `export1c`, файлы `svodka_dlya_1c.xlsx` и `dannye_askua.xlsx` |
-| Интеграция с 1С | `1c/` (код конфигурации), `exchange/` (файлы обмена) |
+| Интеграция с 1С | `1с/1Cv8.cf` (конфигурация 1С), `exchange/` (файлы обмена) |
 | Автоматизация | `Dockerfile`, `docker-compose.yml`, команда `serve` |
 | Тесты | `tests/` |
 
@@ -37,6 +38,7 @@ pip install -r requirements.txt
 python -m app.main status
 python -m app.main ingest
 python -m app.main report
+python -m app.main trace
 python -m pytest -v
 ```
 
@@ -51,3 +53,8 @@ python -m pytest -v
 | `docs/exchange.md` | формат файлов обмена и схема |
 | `docs/db.md` | схема базы данных и запросы |
 | `docs/rules.md` | правила проверки |
+| `docs/zapiska.md` | пояснительная записка (копия в `docs/Poyasnitelnaya_zapiska.docx`) |
+
+## Тесты и CI
+
+Тесты запускаются командой `python -m pytest -v`, а также автоматически в GitHub Actions при каждом push и pull request (`.github/workflows/tests.yml`).

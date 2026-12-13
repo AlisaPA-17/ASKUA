@@ -4,6 +4,7 @@
   status            проверить подключение: путь к базе и число строк в таблицах
   ingest [--file Ф]    принять показания из Excel (meter_id, ts, value_kwh, power_kw, checksum)
   report               сводка по приборам и распределение отказов
+  trace [--file Ф] [--limit N]  журнал обработки: откуда пришла запись, какие проверки прошла, итог
   import1c [--file Ф]  загрузить справочник приборов из Excel 1С (Код, Наименование)
   export1c [--file Ф]  выгрузить сводку для 1С и файл со всеми данными (dannye_askua.xlsx)
   sync1c               обмен одной командой: загрузить справочник из 1С и выгрузить сводку для 1С
@@ -25,7 +26,7 @@ from openpyxl.utils import get_column_letter
 from openpyxl.utils.exceptions import InvalidFileException
 
 from app.db import ROOT, connect, db_path, table_counts
-from app.validate import Reading, validate
+from app.validate import Reading, run_checks
 
 EXCHANGE = ROOT / "exchange"
 READINGS_FILE = EXCHANGE / "readings_sample.xlsx"
@@ -42,6 +43,7 @@ LAYERS = [
     ("Расчёт", "Сводка: принято/отклонено, причины", "SQL в app/main.py"),
     ("Хранение", "meter, reading, rejected (SQLite)", "db/ASKUA.db"),
     ("Отчёт", "Сводка в консоли и файл Excel для 1С", "report, export1c"),
+    ("Журнал", "Трассировка: файл, проверки, итог", "таблица trace, команда trace"),
     ("Тесты", "Границы, контрольная сумма, время, база", "tests/"),
 ]
 
@@ -65,11 +67,15 @@ SELECT 'format'   AS rule, COUNT(*) FROM rejected WHERE reason LIKE '%format:%'
 # ---------- вход и проверка ----------
 
 def parse_ts(value) -> datetime:
+    """Время записи. Если указан часовой пояс (например, +03:00), он отбрасывается:
+    остаётся время, записанное прибором (так же считается контрольная сумма)."""
     if isinstance(value, datetime):
-        return value
-    if isinstance(value, str):
-        return datetime.fromisoformat(value.strip())
-    raise ValueError(f"не удалось прочитать время: {value!r}")
+        ts = value
+    elif isinstance(value, str):
+        ts = datetime.fromisoformat(value.strip())
+    else:
+        raise ValueError(f"не удалось прочитать время: {value!r}")
+    return ts.replace(tzinfo=None)
 
 
 def reject(conn, meter_id, ts, raw: str, reason: str) -> None:
@@ -79,12 +85,33 @@ def reject(conn, meter_id, ts, raw: str, reason: str) -> None:
     )
 
 
+OK, FAIL, SKIP = "ok", "fail", "-"   # результат проверки в журнале обработки
+
+
+def log_trace(conn, source, row_no, meter_id, ts, checks: dict, outcome: str, reason: str = None) -> None:
+    """Журнал обработки: когда, из какого файла и какой строки пришла запись,
+    какие проверки прошла и чем закончилась обработка (accepted / rejected)."""
+    conn.execute(
+        "INSERT INTO trace (source_file, row_no, meter_id, ts, check_format, check_meter, check_range,"
+        " check_checksum, check_time, outcome, reason) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (source, row_no, meter_id, ts,
+         checks.get("format", SKIP), checks.get("meter", SKIP), checks.get("range", SKIP),
+         checks.get("checksum", SKIP), checks.get("time", SKIP), outcome, reason),
+    )
+
+
+def _status(reason) -> str:
+    return FAIL if reason else OK
+
+
 def ingest_file(conn, path) -> tuple:
-    """Принимает показания из Excel. Возвращает (принято, отклонено)."""
+    """Принимает показания из Excel. Возвращает (принято, отклонено).
+    Любая плохая строка отклоняется с причиной и не останавливает обработку файла."""
+    source = Path(path).name
     wb = load_workbook(path, read_only=True, data_only=True)
     ws = wb.active
     accepted = rejected = 0
-    for row in ws.iter_rows(min_row=2, values_only=True):
+    for row_no, row in enumerate(ws.iter_rows(min_row=2, values_only=True), start=2):
         if row is None or all(c is None for c in row):
             continue
         raw = ";".join("" if c is None else str(c) for c in row)
@@ -92,27 +119,50 @@ def ingest_file(conn, path) -> tuple:
             meter_id, ts, value, power, checksum = row[:5]
             r = Reading(str(meter_id).strip(), parse_ts(ts), float(value),
                         float(power), int(checksum))
-        except (TypeError, ValueError) as e:
-            reject(conn, None, None, raw, f"format: {e}")
+        except (TypeError, ValueError, OverflowError) as e:
+            reason = f"format: {e}"
+            reject(conn, None, None, raw, reason)
+            log_trace(conn, source, row_no, None, None, {"format": FAIL}, "rejected", reason)
             rejected += 1
             continue
 
         ts_text = r.ts.isoformat()
+        checks = {"format": OK}
         if conn.execute("SELECT 1 FROM meter WHERE meter_id = ?", (r.meter_id,)).fetchone() is None:
-            reject(conn, r.meter_id, ts_text, raw, "meter: неизвестный прибор")
+            reason = "meter: неизвестный прибор"
+            checks["meter"] = FAIL
+            reject(conn, r.meter_id, ts_text, raw, reason)
+            log_trace(conn, source, row_no, r.meter_id, ts_text, checks, "rejected", reason)
             rejected += 1
             continue
+        checks["meter"] = OK
 
-        prev = conn.execute("SELECT MAX(ts) FROM reading WHERE meter_id = ?", (r.meter_id,)).fetchone()[0]
-        reasons = validate(r, datetime.fromisoformat(prev) if prev else None)
+        last = conn.execute(
+            "SELECT ts, value_kwh FROM reading WHERE meter_id = ? ORDER BY ts DESC LIMIT 1",
+            (r.meter_id,)).fetchone()
+        prev_ts = datetime.fromisoformat(last[0]) if last else None
+        prev_value = last[1] if last else None
+        try:
+            results = run_checks(r, prev_ts, None, prev_value)
+        except Exception as e:                  # непредвиденная ошибка в проверке не должна ронять весь файл
+            reason = f"format: ошибка обработки записи ({e})"
+            reject(conn, r.meter_id, ts_text, raw, reason)
+            log_trace(conn, source, row_no, r.meter_id, ts_text, checks, "rejected", reason)
+            rejected += 1
+            continue
+        checks.update({rule: _status(reason) for rule, reason in results.items()})
+        reasons = [x for x in results.values() if x]
         if reasons:
-            reject(conn, r.meter_id, ts_text, raw, "; ".join(reasons))
+            reason = "; ".join(reasons)
+            reject(conn, r.meter_id, ts_text, raw, reason)
+            log_trace(conn, source, row_no, r.meter_id, ts_text, checks, "rejected", reason)
             rejected += 1
         else:
             conn.execute(
                 "INSERT INTO reading (meter_id, ts, value_kwh, power_kw, checksum) VALUES (?, ?, ?, ?, ?)",
                 (r.meter_id, ts_text, r.value_kwh, r.power_kw, r.checksum),
             )
+            log_trace(conn, source, row_no, r.meter_id, ts_text, checks, "accepted")
             accepted += 1
     wb.close()
     conn.commit()
@@ -417,6 +467,26 @@ def cmd_report():
             print(f"  {rule:<9} {n}")
 
 
+def cmd_trace(file, limit):
+    conn = connect()
+    sql = ("SELECT logged_at, source_file, row_no, meter_id, ts, check_format, check_meter, check_range,"
+           " check_checksum, check_time, outcome, reason FROM trace")
+    params = []
+    if file:
+        sql += " WHERE source_file = ?"
+        params.append(Path(file).name)
+    sql += " ORDER BY id DESC LIMIT ?"
+    params.append(limit)
+    rows = conn.execute(sql, params).fetchall()[::-1]
+    print("время обработки     | файл:строка | прибор | время записи | формат/прибор/диапазон/сумма/время | итог")
+    for logged, src, n, meter, ts, f, m, rg, cs, tm, outcome, reason in rows:
+        line = (f"{logged} | {src}:{n} | {meter or '-'} | {ts or '-'} | "
+                f"{f}/{m}/{rg}/{cs}/{tm} | {outcome}")
+        print(line + (f" ({reason})" if reason else ""))
+    if not rows:
+        print("журнал пуст")
+
+
 def cmd_import1c(path):
     conn = connect()
     added, updated = import_meters(conn, path)
@@ -480,6 +550,9 @@ def run(argv=None):
     sub.add_parser("layers")
     sub.add_parser("status")
     sub.add_parser("report")
+    t = sub.add_parser("trace")
+    t.add_argument("--file", default=None, help="показать записи только из этого файла")
+    t.add_argument("--limit", type=int, default=50, help="сколько последних записей показать")
     for name, default in (("ingest", READINGS_FILE), ("import1c", METERS_FILE), ("export1c", SUMMARY_FILE)):
         s = sub.add_parser(name)
         s.add_argument("--file", default=str(default), help="путь к файлу")
@@ -502,6 +575,8 @@ def run(argv=None):
         cmd_ingest(args.file)
     elif args.cmd == "report":
         cmd_report()
+    elif args.cmd == "trace":
+        cmd_trace(args.file, args.limit)
     elif args.cmd == "import1c":
         cmd_import1c(args.file)
     elif args.cmd == "export1c":

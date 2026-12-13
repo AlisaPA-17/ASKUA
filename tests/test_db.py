@@ -18,6 +18,7 @@ def make_conn(tmp_path):
     conn = connect(str(copy))
     conn.execute("DELETE FROM reading")
     conn.execute("DELETE FROM rejected")
+    conn.execute("DELETE FROM trace")
     conn.commit()
     return conn
 
@@ -379,3 +380,87 @@ def test_inbox_updates_full_export_file(tmp_path):
     make_xlsx(tmp_path / "in" / "r1.xlsx", [good("M001", datetime(2026, 12, 1, 8, 0))])
     assert w.poll(**NOSLEEP) == 1
     assert len(list(load_workbook(tmp_path / "all.xlsx")["Показания"].iter_rows(values_only=True))) == 2
+
+
+# ---------- ошибки из отзыва: часовой пояс, inf/nan, уменьшение показаний ----------
+
+def test_timezone_in_time_does_not_crash(tmp_path):
+    conn = make_conn(tmp_path)
+    t1, t2 = datetime(2026, 12, 1, 8, 0), datetime(2026, 12, 1, 8, 30)
+    rows = [
+        # время строкой с поясом, как в отзыве; контрольная сумма считается по времени без пояса
+        ["M001", "2026-12-01T08:00:00+03:00", 100.0, 1.5, calc_checksum("M001", t1, 100.0, 1.5)],
+        ["M001", "2026-12-01T08:30:00Z", 101.0, 1.5, calc_checksum("M001", t2, 101.0, 1.5)],
+        good("M001", datetime(2026, 12, 1, 9, 0), value=102.0),
+    ]
+    make_xlsx(tmp_path / "r.xlsx", rows)
+    assert ingest_file(conn, tmp_path / "r.xlsx") == (3, 0)
+
+
+def test_inf_and_nan_rows_are_rejected_and_file_is_processed(tmp_path):
+    conn = make_conn(tmp_path)
+    t1, t2, t3 = (datetime(2026, 12, 1, 8, 0), datetime(2026, 12, 1, 8, 30), datetime(2026, 12, 1, 9, 0))
+    make_xlsx(tmp_path / "r.xlsx", [
+        ["M001", t1, "inf", 1.5, 1],
+        ["M001", t1, 100.0, "nan", 1],
+        ["M001", t2, 100.0, 1.5, "inf"],
+        good("M001", t3),
+    ])
+    ok, bad = ingest_file(conn, tmp_path / "r.xlsx")
+    assert (ok, bad) == (1, 3)
+    reasons = [r[0] for r in conn.execute("SELECT reason FROM rejected")]
+    assert all(r.startswith(("range", "format")) for r in reasons)
+
+
+def test_value_decrease_goes_to_rejected(tmp_path):
+    conn = make_conn(tmp_path)
+    t1, t2, t3 = (datetime(2026, 12, 1, 8, 0), datetime(2026, 12, 1, 8, 30), datetime(2026, 12, 1, 9, 0))
+    make_xlsx(tmp_path / "r.xlsx", [
+        good("M001", t1, value=500.0),
+        good("M001", t2, value=100.0),      # было 500, стало 100
+        good("M001", t3, value=500.0),      # равное показание допустимо
+    ])
+    assert ingest_file(conn, tmp_path / "r.xlsx") == (2, 1)
+    reason = conn.execute("SELECT reason FROM rejected").fetchone()[0]
+    assert reason.startswith("range") and "уменьш" in reason
+
+
+# ---------- трассировка (журнал обработки) ----------
+
+def test_trace_records_file_row_checks_and_outcome(tmp_path):
+    conn = make_conn(tmp_path)
+    t1, t2 = datetime(2026, 12, 1, 8, 0), datetime(2026, 12, 1, 8, 30)
+    bad_sum = good("M001", t2)
+    bad_sum[4] += 1
+    make_xlsx(tmp_path / "pokazaniya.xlsx", [good("M001", t1), bad_sum, good("M999", t1)])
+    ingest_file(conn, tmp_path / "pokazaniya.xlsx")
+    rows = conn.execute(
+        "SELECT source_file, row_no, meter_id, check_meter, check_range, check_checksum, check_time,"
+        " outcome, reason, logged_at FROM trace ORDER BY id").fetchall()
+    assert len(rows) == 3
+    assert all(r[0] == "pokazaniya.xlsx" and r[9] for r in rows)       # файл и время обработки
+    assert [r[1] for r in rows] == [2, 3, 4]                           # номера строк в файле
+    assert rows[0][3:8] == ("ok", "ok", "ok", "ok", "accepted")
+    assert rows[1][3:8] == ("ok", "ok", "fail", "ok", "rejected") and rows[1][8].startswith("checksum")
+    assert rows[2][3] == "fail" and rows[2][4] == "-" and rows[2][7] == "rejected"   # проверки не запускались
+
+
+def test_trace_logs_format_error_and_matches_counts(tmp_path):
+    conn = make_conn(tmp_path)
+    make_xlsx(tmp_path / "r.xlsx", [["M001", "не время", 1, 1, 1], good("M001", datetime(2026, 12, 1, 8, 0))])
+    ok, bad = ingest_file(conn, tmp_path / "r.xlsx")
+    n_acc = conn.execute("SELECT COUNT(*) FROM trace WHERE outcome = 'accepted'").fetchone()[0]
+    n_rej = conn.execute("SELECT COUNT(*) FROM trace WHERE outcome = 'rejected'").fetchone()[0]
+    assert (n_acc, n_rej) == (ok, bad) == (1, 1)
+    assert conn.execute("SELECT check_format FROM trace WHERE outcome = 'rejected'").fetchone()[0] == "fail"
+
+
+def test_trace_command_prints_log(tmp_path, capsys, monkeypatch):
+    from app.main import main
+    make_conn(tmp_path).close()          # чистая копия базы: tmp_path/test.db
+    monkeypatch.setenv("DB_PATH", str(tmp_path / "test.db"))
+    make_xlsx(tmp_path / "r.xlsx", [good("M001", datetime(2026, 12, 1, 8, 0))])
+    assert main(["ingest", "--file", str(tmp_path / "r.xlsx")]) == 0
+    assert main(["trace", "--file", str(tmp_path / "r.xlsx")]) == 0
+    out = capsys.readouterr().out
+    assert "r.xlsx:2" in out and "accepted" in out
