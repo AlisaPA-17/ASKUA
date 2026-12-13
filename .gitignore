@@ -3,5 +3,14 @@ __pycache__/
 *.pyc
 .pytest_cache/
 .venv/
-exchange/svodka_dlya_1c.csv
-*.bak
+exchange/svodka_dlya_1c.xlsx
+exchange/svodka_iz_1c.xlsx
+exchange/dannye_askua.xlsx
+exchange/processed/
+exchange/failed/
+exchange/incoming/*.xlsx
+*.sqbpro
+*.db-journal
+*.db-wal
+*.db-shm
+~$*.xlsx

@@ -1,0 +1,15 @@
+services:
+  worker:
+    build: .
+    command: python -m app.main serve
+    restart: unless-stopped          # сам поднимается после перезагрузки и сбоев
+    environment:
+      TZ: ${TZ:-Europe/Helsinki}     # поставьте свой часовой пояс, например Europe/Moscow
+    volumes:
+      - ./db:/srv/db                 # база ASKUA.db остаётся в папке проекта
+      - ./exchange:/srv/exchange     # файлы обмена с 1С и папка входящих показаний
+    healthcheck:
+      test: ["CMD", "python", "-m", "app.main", "status"]
+      interval: 60s
+      timeout: 10s
+      retries: 3
