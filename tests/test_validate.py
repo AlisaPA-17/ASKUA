@@ -73,3 +73,8 @@ def test_inf_and_nan_rejected_without_crash():
         for value, power in ((bad, 1.5), (100.0, bad)):
             reasons = validate(Reading("M001", ts, value, power, 1), None, NOW)
             assert any(r.startswith("range") for r in reasons)
+
+
+def test_value_upper_bound():
+    assert validate(make(value=1_000_000.0), None, NOW) == []
+    assert any(r.startswith("range") for r in validate(make(value=1_000_000.1), None, NOW))

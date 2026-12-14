@@ -474,3 +474,18 @@ def test_duplicate_record_is_rejected(tmp_path):
     assert ingest_file(conn, tmp_path / "r.xlsx") == (1, 1)
     assert conn.execute("SELECT COUNT(*) FROM reading").fetchone()[0] == 1
     assert conn.execute("SELECT reason FROM rejected").fetchone()[0].startswith("time")
+
+
+def test_empty_file_gives_zero_counts(tmp_path):
+    conn = make_conn(tmp_path)
+    make_xlsx(tmp_path / "empty.xlsx", [])
+    assert ingest_file(conn, tmp_path / "empty.xlsx") == (0, 0)
+    assert conn.execute("SELECT COUNT(*) FROM trace").fetchone()[0] == 0
+
+
+def test_ingest_missing_file_returns_error_code(tmp_path, monkeypatch, capsys):
+    from app.main import main
+    make_conn(tmp_path).close()
+    monkeypatch.setenv("DB_PATH", str(tmp_path / "test.db"))
+    assert main(["ingest", "--file", str(tmp_path / "net_takogo.xlsx")]) == 1
+    assert "net_takogo.xlsx" in capsys.readouterr().out
