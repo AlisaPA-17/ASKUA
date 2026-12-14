@@ -18,6 +18,21 @@ erDiagram
         REAL power_kw
         INTEGER checksum
     }
+    trace {
+        INTEGER id PK
+        TEXT logged_at
+        TEXT source_file
+        INTEGER row_no
+        TEXT meter_id
+        TEXT ts
+        TEXT check_format
+        TEXT check_meter
+        TEXT check_range
+        TEXT check_checksum
+        TEXT check_time
+        TEXT outcome
+        TEXT reason
+    }
     rejected {
         INTEGER id PK
         TEXT meter_id
@@ -33,6 +48,7 @@ erDiagram
 | `meter` | справочник приборов учёта |
 | `reading` | принятые показания; пара (прибор, время) уникальна |
 | `rejected` | отклонённые записи и причина отказа; связи с `meter` нет, потому что прибор может быть неизвестным |
+| `trace` | журнал обработки (трассировка): каждая запись файла, когда и откуда пришла, результат каждой проверки (`ok` / `fail` / `-` если не запускалась), итог `accepted` / `rejected` и причина; таблица создаётся автоматически |
 | `v_meter_summary` | представление: сколько принято и отклонено по каждому прибору, максимумы |
 | `ix_reading_ts`, `ix_rejected_meter` | индексы для выборок по времени и по прибору |
 
@@ -61,3 +77,17 @@ ORDER BY meter_id, ts;
 SELECT meter_id, ts, reason, created_at FROM rejected
 WHERE created_at >= datetime('now', '-1 day') ORDER BY id DESC;
 ```
+
+## Журнал обработки (трассировка)
+
+Каждая строка входного файла оставляет одну запись в `trace`: время обработки (`logged_at`), файл и номер строки
+(`source_file`, `row_no`), прибор и время записи, результат проверок формата, прибора, диапазона, контрольной суммы
+и времени, итог и причина. Число строк `accepted` и `rejected` в журнале совпадает с `reading` и `rejected`.
+
+```
+python -m app.main trace                      # последние 50 записей
+python -m app.main trace --file readings.xlsx # только один файл
+python -m app.main trace --limit 200
+```
+
+Пример строки: `2026-12-14 10:15:02 | readings.xlsx:5 | M001 | 2026-12-01T08:30:00 | ok/ok/ok/fail/ok | rejected (checksum: ...)`.

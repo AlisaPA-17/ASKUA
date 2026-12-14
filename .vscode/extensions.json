@@ -1,6 +1,7 @@
 {
   "recommendations": [
     "ms-python.python",
+    "ms-azuretools.vscode-docker",
     "github.vscode-pull-request-github",
     "yzhang.markdown-all-in-one",
     "bierner.markdown-mermaid"

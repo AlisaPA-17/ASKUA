@@ -15,6 +15,31 @@ def db_path() -> str:
     return os.getenv("DB_PATH", str(DEFAULT_DB))
 
 
+TRACE_SQL = """
+CREATE TABLE IF NOT EXISTS trace (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    logged_at    TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+    source_file  TEXT NOT NULL,
+    row_no       INTEGER,
+    meter_id     TEXT,
+    ts           TEXT,
+    check_format TEXT NOT NULL,
+    check_meter  TEXT NOT NULL,
+    check_range  TEXT NOT NULL,
+    check_checksum TEXT NOT NULL,
+    check_time   TEXT NOT NULL,
+    outcome      TEXT NOT NULL CHECK (outcome IN ('accepted', 'rejected')),
+    reason       TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_trace_source ON trace(source_file);
+"""
+
+
+def ensure_trace(conn: sqlite3.Connection) -> None:
+    """Журнал обработки (трассировка): создаётся автоматически, если его ещё нет в базе."""
+    conn.executescript(TRACE_SQL)
+
+
 def connect(path: str = None) -> sqlite3.Connection:
     """Открывает существующую базу. Если файла нет, объясняет, куда его положить."""
     path = path or db_path()
@@ -25,10 +50,11 @@ def connect(path: str = None) -> sqlite3.Connection:
         )
     conn = sqlite3.connect(path)
     conn.execute("PRAGMA foreign_keys = ON")
+    ensure_trace(conn)
     return conn
 
 
 def table_counts(conn: sqlite3.Connection) -> dict:
     """Число строк в таблицах - для проверки подключения."""
     return {t: conn.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0]
-            for t in ("meter", "reading", "rejected")}
+            for t in ("meter", "reading", "rejected", "trace")}

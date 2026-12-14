@@ -46,3 +46,35 @@ def test_interval_matches_poll_period():
     prev = datetime(2026, 12, 7, 9, 30, 0)
     assert validate(make(ts=prev + timedelta(minutes=POLL_MINUTES)), prev, NOW) == []
     assert any(x.startswith("time") for x in validate(make(ts=prev + timedelta(minutes=7)), prev, NOW))
+
+
+# ---------- уменьшение показаний, inf/nan ----------
+
+def test_value_decrease_rejected():
+    reasons = validate(make(value=100.0), datetime(2026, 12, 7, 9, 30), NOW, prev_value=500.0)
+    assert any(r.startswith("range") and "уменьш" in r for r in reasons)
+
+
+def test_value_equal_or_growing_accepted():
+    prev = datetime(2026, 12, 7, 9, 30)
+    assert validate(make(value=500.0), prev, NOW, prev_value=500.0) == []
+    assert validate(make(value=600.0), prev, NOW, prev_value=500.0) == []
+
+
+def test_decrease_not_checked_for_older_record():
+    # запись старше уже принятой: отказ по времени, а не по уменьшению
+    reasons = validate(make(value=100.0), datetime(2026, 12, 7, 11, 0), NOW, prev_value=500.0)
+    assert reasons and all(r.startswith("time") for r in reasons)
+
+
+def test_inf_and_nan_rejected_without_crash():
+    ts = datetime(2026, 12, 7, 10, 0, 0)
+    for bad in (float("inf"), float("-inf"), float("nan")):
+        for value, power in ((bad, 1.5), (100.0, bad)):
+            reasons = validate(Reading("M001", ts, value, power, 1), None, NOW)
+            assert any(r.startswith("range") for r in reasons)
+
+
+def test_value_upper_bound():
+    assert validate(make(value=1_000_000.0), None, NOW) == []
+    assert any(r.startswith("range") for r in validate(make(value=1_000_000.1), None, NOW))
