@@ -14,3 +14,9 @@ exchange/incoming/*.xlsx
 *.db-wal
 *.db-shm
 ~$*.xlsx
+
+# покрытие тестов (pytest --cov)
+.coverage
+.coverage.*
+htmlcov/
+coverage.xml
